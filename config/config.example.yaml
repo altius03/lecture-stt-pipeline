@@ -142,11 +142,15 @@ transcript_delivery:
   correction_staging_dir: "${LECTURE_RECORDINGS_ROOT}/03_correction"
   summary_staging_dir: "${LECTURE_RECORDINGS_ROOT}/04_summarize"
   generator:
-    backend: codex_cli
-    # 저장된 ChatGPT 로그인 세션을 사용하는 Codex CLI 실행 파일.
+    # claude_cli(기본) 또는 codex_cli. 선택한 채널의 실행 파일만 필요하다.
+    backend: claude_cli
+    # 저장된 Claude 로그인 세션을 사용하는 Claude Code CLI 실행 파일.
     # launchd 환경에서 PATH 탐색이 불확실하면 절대 경로를 지정한다.
-    codex_binary: codex
-    model: gpt-5.6-terra
+    claude_binary: claude
+    # codex_cli를 고를 때만 사용한다. 저장된 ChatGPT 로그인 세션을 쓴다.
+    # codex_binary: codex
+    # 생략하면 claude_cli는 sonnet, codex_cli는 gpt-5.6-terra.
+    model: sonnet
     reasoning_effort: low
     timeout_sec: 1200
     max_attempts: 3

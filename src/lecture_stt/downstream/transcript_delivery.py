@@ -25,6 +25,7 @@ from lecture_stt.downstream.course_storage import (
 )
 from lecture_stt.downstream.postprocess import (
     CORRECTION_PROMPT_VERSION,
+    GENERATOR_BACKEND_CLAUDE,
     GENERATOR_BACKEND_CODEX,
     GENERATOR_BACKEND_FAKE,
     SUMMARY_PROMPT_VERSION,
@@ -342,20 +343,22 @@ def load_postprocess_settings(
     generator_cfg = delivery_cfg.get("generator") or {}
     if not isinstance(generator_cfg, Mapping):
         raise TranscriptDeliveryError("transcript_delivery.generator must be a mapping")
-    backend = _normalize_text(generator_cfg.get("backend") or GENERATOR_BACKEND_CODEX).lower()
+    backend = _normalize_text(generator_cfg.get("backend") or GENERATOR_BACKEND_CLAUDE).lower()
     if backend == GENERATOR_BACKEND_FAKE and not allow_fake_backend:
         raise TranscriptDeliveryError(
             "transcript_delivery.generator.backend=fake is reserved for internal tests"
         )
-    codex_binary: Path | None = None
-    if backend == GENERATOR_BACKEND_CODEX:
-        binary_raw = generator_cfg.get("codex_binary", "codex")
+    binaries: dict[str, Path | None] = {"codex_binary": None, "claude_binary": None}
+    if backend in {GENERATOR_BACKEND_CODEX, GENERATOR_BACKEND_CLAUDE}:
+        field = "codex_binary" if backend == GENERATOR_BACKEND_CODEX else "claude_binary"
+        binary_raw = generator_cfg.get(field, field.removesuffix("_binary"))
         if not isinstance(binary_raw, str) or not binary_raw.strip():
-            raise TranscriptDeliveryError("transcript_delivery.generator.codex_binary is required")
-        codex_binary = Path(
+            raise TranscriptDeliveryError(f"transcript_delivery.generator.{field} is required")
+        binaries[field] = Path(
             resolve_executable(binary_raw, base_dir=base_dir, env=env)
         ).expanduser()
-    model = _normalize_text(generator_cfg.get("model") or "gpt-5.6-terra")
+    default_model = "gpt-5.6-terra" if backend == GENERATOR_BACKEND_CODEX else "sonnet"
+    model = _normalize_text(generator_cfg.get("model") or default_model)
     reasoning_effort = _normalize_text(generator_cfg.get("reasoning_effort") or "low").lower()
     timeout_sec = _parse_positive_int(
         generator_cfg.get("timeout_sec", 1200),
@@ -392,7 +395,8 @@ def load_postprocess_settings(
         generator=validate_generator_settings(
             GeneratorSettings(
                 backend=backend,
-                codex_binary=codex_binary,
+                codex_binary=binaries["codex_binary"],
+                claude_binary=binaries["claude_binary"],
                 model=model,
                 reasoning_effort=reasoning_effort,
                 timeout_sec=timeout_sec,
@@ -435,7 +439,7 @@ def _build_queue_fields(
         "activation_cutoff": active.activated_at,
         "status": status,
         "generator_backend": settings.generator.backend,
-        "generator_program": str(settings.generator.codex_binary) if settings.generator.codex_binary else None,
+        "generator_program": str(settings.generator.program) if settings.generator.program else None,
         "generator_model": settings.generator.model,
         "generator_reasoning_effort": settings.generator.reasoning_effort,
         "generator_prompt_version": f"{CORRECTION_PROMPT_VERSION}+{SUMMARY_PROMPT_VERSION}",
@@ -1105,8 +1109,8 @@ class TranscriptDeliveryDistributor:
         expected = {
             "generator_backend": self.settings.generator.backend,
             "generator_program": (
-                str(self.settings.generator.codex_binary)
-                if self.settings.generator.codex_binary is not None
+                str(self.settings.generator.program)
+                if self.settings.generator.program is not None
                 else None
             ),
             "generator_model": self.settings.generator.model,
@@ -1194,7 +1198,7 @@ class TranscriptDeliveryDistributor:
         except PostprocessExecutionError:
             return self._finalize_retryable_error(
                 row,
-                error_code="CODEX_EXEC_FAILED",
+                error_code="GENERATOR_EXEC_FAILED",
             )
         except (TranscriptDeliveryError, CourseStorageError) as exc:
             return self._finalize_error(

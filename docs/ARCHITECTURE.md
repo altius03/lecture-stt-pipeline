@@ -7,7 +7,7 @@
 ## 목적
 - iCloud inbox에 들어오는 강의·회의·대화·개인 메모 음성 파일을 자동으로 전사한다.
 - 전사 결과를 TXT/JSON과 metadata-only quality sidecar로 저장한다.
-- 품질 검사를 통과한 전사 원본을 보존하면서 Codex CLI로 교정·요약하고 학기·과목별 Obsidian 경로로 안전하게 자동 전달한다.
+- 품질 검사를 통과한 전사 원본을 보존하면서 설정으로 고른 Claude Code CLI(기본) 또는 Codex CLI로 교정·요약하고 학기·과목별 Obsidian 경로로 안전하게 자동 전달한다.
 - 현재 운영 호환성을 유지하면서 향후 시간표 기반 분류·자동 제목·모바일 대시보드·온디맨드 워커 구조로 이행한다.
 
 ## 시스템 경계
@@ -41,9 +41,9 @@ flowchart LR
     V2DB -. "선택된 timetable 검증" .-> SEMACTIVE
     DB --> TQUEUE["transcript_postprocess_jobs"]
     SEMACTIVE --> TQUEUE
-    V1 --> TDWORKER["Codex postprocess worker"]
+    V1 --> TDWORKER["postprocess worker"]
     TQUEUE --> TDWORKER
-    TDWORKER --> CODEX["Codex CLI / saved ChatGPT auth / read-only sandbox"]
+    TDWORKER --> CODEX["claude_cli(기본) 또는 codex_cli / 저장된 로그인 / 도구 없는 격리 실행"]
     CODEX --> STAGINGOUT["학기·과목별 03_correction TXT/JSON + 04_summarize Markdown"]
     STAGINGOUT --> ARCHIVE
     DB --> PANEL["React 웹 패널"]
@@ -119,7 +119,7 @@ flowchart LR
 - `src/lecture_stt/shared/`: 공용 DB, 유틸
 - `src/lecture_stt/storage_v2/`: immutable legacy snapshot discovery, record manifest, preserve-first importer, timetable classification/materialization, transcript-content title suggestion/materialization, library snapshot/verifier, bounded recording library/transcript-preview/analytics adapter
 - `src/lecture_stt/correction/`: 수동/provider-neutral correction 대기 상태 조회와 correction prompt helper
-- `src/lecture_stt/downstream/`: 학기 activation, Codex CLI 교정·요약, 단계별 큐와 과목별 전달 파이프라인. 과거 `deliveries` 원장은 archive 호환 전용이다.
+- `src/lecture_stt/downstream/`: 학기 activation, Claude/Codex CLI 교정·요약, 단계별 큐와 과목별 전달 파이프라인. 과거 `deliveries` 원장은 archive 호환 전용이다.
 - `src/lecture_stt/downstream/course_storage.py`: STT와 downstream이 공유하는 단일 과목 route 결정과 안전한 `<semester>/<course_dir>` 하위 경로 생성 계약
 - `src/lecture_stt/ui/`: 웹 제어판
 - 운영 스크립트는 `PYTHONPATH=<repo>/src python -m lecture_stt...` 방식으로 패키지를 직접 실행한다.
@@ -493,7 +493,7 @@ flowchart LR
 - `/api/storage-v2/analytics/transcriptions`는 기존 읽기 전용 집계 API로 남는다. 현재 첫 화면은 기간 차트 대신 실제 작업과 단계별 상태, 확인 요청·오류 수를 우선 보여 준다. 로그 화면은 작업·단계·수준 필터와 원문 로그를 함께 제공한다.
 
 ## 학기 manifest와 전사 자동 후처리
-- 현재 generator는 저장된 ChatGPT 로그인 세션의 `codex exec`만 사용하며 별도 LLM API 키나 직접 HTTP API 경로가 없다. 다만 교정·요약 입력인 전사 내용은 Codex 서비스로 전송된다.
+- Generator는 `transcript_delivery.generator.backend`로 고른다. 기본 `claude_cli`는 저장된 Claude 로그인 세션의 `claude -p`, `codex_cli`는 저장된 ChatGPT 로그인 세션의 `codex exec`를 쓴다. 선택한 채널의 실행 파일만 검증하므로 Claude 채널에는 Codex가 필요 없다. 별도 LLM API 키나 직접 HTTP API 경로는 없고, 교정·요약 입력인 전사 내용은 선택한 채널의 서비스로 전송된다. 이미 큐에 들어간 작업은 등록 당시 backend·실행 파일·model을 provenance로 고정하므로 채널을 바꾸면 채널 변경 전에 큐에 들어간 미완료 작업은 provenance 불일치로 `CONFLICT`가 된다.
 - STT가 생성한 `02_transcripts/<semester>/<course_dir>/{stem}.txt`, `{stem}.json`, `{stem}.quality.json` 중 job 상태가 `DONE`인 TXT/JSON pair만 후보가 된다. 기존 root 직속 경로도 DB에 pin된 절대경로로 계속 읽는다. `NEEDS_REVIEW`와 `ERROR`는 자동 후처리하지 않는다.
 - `config/semesters/<semester>.yaml`은 semester, vault/current-semester root, Storage v2 timetable DB, 교정·요약 목적 subdirectory, 과목 코드·이름·폴더·파일명 alias를 선언한다. `state/active-semester.json`은 plan/apply로 검증·활성화한 `@2` machine-local snapshot이다.
 - activation plan은 vault의 `.obsidian`, vault→semester root containment, 모든 경로 component의 symlink 부재, 각 course의 `06_lecture_notes/02_origin`과 `06_lecture_notes/01_summarize` 선존재, course dir 중복 부재, 선택된 Storage v2 timetable의 학기·과목 집합 일치를 확인한다. Course code·course name·alias는 정규화된 전역 routing token namespace 하나에서 충돌을 검사하므로 서로 다른 종류의 token이 겹쳐도 활성화를 거부한다. 폴더는 자동 생성하지 않는다.
@@ -501,7 +501,7 @@ flowchart LR
 - 이전 학기 backlog cutoff는 별도 config에 중복하지 않고 active snapshot의 timezone-aware `activated_at`을 단일 기준으로 사용한다. STT raw route, 실시간 enqueue와 reconciliation이 같은 snapshot을 다시 읽으므로 학기 전환 뒤 수동 cutoff 동기화가 필요 없다. Queue에 들어간 작업은 당시 cutoff와 snapshot hash를 계속 pin한다.
 - STT와 downstream은 `course_storage.resolve_course_route()` 하나를 공유한다. route는 `YYMMDDAlias[_N]` 형태의 explicit alias를 우선하고, alias가 없을 때는 profile key가 `lecture`인 녹음만 recorded timestamp와 시간표의 유일 후보를 ±manifest margin 안에서 비교한다. 일반/회의/메모 profile은 시간표와 겹쳐도 추측하지 않는다. 원본 이름과 시간표는 분류 신호로만 사용하고, 최종 transcript·교정·요약 stem은 충돌 회피가 끝난 canonical base를 유지한다. route가 확정되지 않으면 과목 폴더를 만들지 않고 raw를 평면 경로에 보존하며, 강의는 `UNROUTED`, 비강의는 `SKIPPED`로 기록한다.
 - STT 완료 hook은 운영 `jobs.status=DONE`을 보존한 뒤 같은 DB의 `transcript_postprocess_jobs`에 source hash, active snapshot hash, cutoff, semester/course/root, staging·final 경로와 generator provenance를 고정한다. 학기 전환과 설정 변경이 이미 큐잉된 작업의 목적지나 generator를 바꾸지 못한다.
-- `src/lecture_stt/downstream/postprocess.py`는 한 강의당 교정 호출 1회와 검증된 교정본 기반 요약 호출 1회를 수행한다. Codex는 격리 temporary directory에서 `--ephemeral --sandbox read-only --ignore-user-config --ignore-rules --output-schema`로 실행되고 shell/unified-exec/apps/plugins/browser/computer/multi-agent feature를 끈다. Allowlist 환경에는 API key를 전달하지 않는다. Codex는 구조화 결과만 반환하며 실제 파일 생성·이동은 Python 부모가 담당한다.
+- `src/lecture_stt/downstream/postprocess.py`는 한 강의당 교정 호출 1회와 검증된 교정본 기반 요약 호출 1회를 수행한다. Codex는 격리 temporary directory에서 `--ephemeral --sandbox read-only --ignore-user-config --ignore-rules --output-schema`로 실행되고 shell/unified-exec/apps/plugins/browser/computer/multi-agent feature를 끈다. Claude는 같은 격리 temporary directory에서 `-p --output-format json --json-schema --tools "" --strict-mcp-config --setting-sources "" --disable-slash-commands --no-session-persistence --permission-mode dontAsk`로 실행하고 결과 envelope의 `structured_output`만 읽는다. Allowlist 환경에는 API key를 전달하지 않으며, Claude는 keychain 로그인을 읽도록 `USER`/`LOGNAME`만 추가로 전달한다. 두 채널 모두 구조화 결과만 반환하며 실제 파일 생성·이동은 Python 부모가 담당한다.
 - 교정 결과는 source segment의 정수 ID·개수·순서를 유지해야 한다. Python이 segment text만 교체해 source JSON의 timing/language/metadata를 보존하고 TXT를 재구성한다. 요약은 고정 JSON 계약을 검증한 뒤 7개 heading의 Markdown으로 렌더링한다. transcript 본문이나 생성 본문은 DB, JSONL, error message에 기록하지 않는다.
 - 단계는 과목별 `02_transcripts/<semester>/<course_dir>` 정본 보존 → `03_correction/<semester>/<course_dir>/{stem}.txt/.json` → `04_summarize/<semester>/<course_dir>/{stem}.md` → 같은 과목의 `02_origin` 교정 pair와 `01_summarize` 요약이다. 기존 평면 source와 이미 pin된 평면 staging row는 그대로 호환한다. 생성 hash intent를 DB에 먼저 commit하고 correction JSON을 먼저 쓰므로 stage file 생성 뒤 `READY` 전 crash도 pinned bytes를 재검증해 이어간다. Transcript·staging·final 산출물은 최초 생성부터 `0600`으로 제한한다. Course-scoped parent는 설정 root 아래에서만 필요 시 생성하며 traversal, symlink, 비-directory component를 거부한다. 같은 hash는 멱등 성공, 다른 bytes는 `CONFLICT`이며 overwrite하지 않는다.
 - Worker는 launchd 별도 프로세스로 큐를 polling한다. 실행·파일시스템 오류는 기본 3회까지 해당 단계에서 재시도하고, 구조 계약 위반은 `NEEDS_REVIEW`, 반복 실행 오류는 `ERROR`로 닫는다. Queue가 없는 DONE의 완료 시각이 손상됐으면 `INVALID_COMPLETION_TIMESTAMP` reconciliation error로 행 단위 격리한다. Reconciliation batch limit은 스캔한 행 수가 아니라 실제 enqueue 성공 수에 적용하므로 앞선 불량 행이 뒤의 정상 작업을 기아 상태로 만들지 않는다. Destination 장애가 STT 성공을 되돌리지는 않는다. Dry-run은 SQLite `mode=ro/query_only`에서 route만 계산하고 lock, table/row, JSONL, staging/final 파일을 만들지 않는다.

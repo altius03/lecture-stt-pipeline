@@ -13,6 +13,7 @@ from typing import Any, Mapping, Sequence
 CORRECTION_PROMPT_VERSION = "lecture-stt/correction@1"
 SUMMARY_PROMPT_VERSION = "lecture-stt/summary@1"
 GENERATOR_BACKEND_CODEX = "codex_cli"
+GENERATOR_BACKEND_CLAUDE = "claude_cli"
 GENERATOR_BACKEND_FAKE = "fake"
 ALLOWED_REASONING_EFFORTS = {"low", "medium", "high"}
 CODEX_DISABLED_FEATURES = (
@@ -68,6 +69,11 @@ class GeneratorSettings:
     temp_root: Path
     max_correction_chars: int
     max_summary_chars: int
+    claude_binary: Path | None = None
+
+    @property
+    def program(self) -> Path | None:
+        return self.claude_binary if self.backend == GENERATOR_BACKEND_CLAUDE else self.codex_binary
 
 
 @dataclass(frozen=True)
@@ -84,7 +90,11 @@ class SummaryArtifacts:
 
 
 def validate_generator_settings(settings: GeneratorSettings) -> GeneratorSettings:
-    if settings.backend not in {GENERATOR_BACKEND_CODEX, GENERATOR_BACKEND_FAKE}:
+    if settings.backend not in {
+        GENERATOR_BACKEND_CODEX,
+        GENERATOR_BACKEND_CLAUDE,
+        GENERATOR_BACKEND_FAKE,
+    }:
         raise PostprocessConfigError(f"Unsupported generator backend: {settings.backend}")
     if settings.reasoning_effort not in ALLOWED_REASONING_EFFORTS:
         raise PostprocessConfigError(
@@ -96,13 +106,15 @@ def validate_generator_settings(settings: GeneratorSettings) -> GeneratorSetting
         raise PostprocessConfigError("generator max_attempts must be greater than 0")
     if settings.max_correction_chars <= 0 or settings.max_summary_chars <= 0:
         raise PostprocessConfigError("generator max char limits must be greater than 0")
-    if settings.backend == GENERATOR_BACKEND_CODEX:
-        if settings.codex_binary is None:
-            raise PostprocessConfigError("codex generator requires codex_binary")
-        if not settings.codex_binary.is_file():
-            raise PostprocessConfigError(f"codex_binary does not exist: {settings.codex_binary}")
-        if not os.access(settings.codex_binary, os.X_OK):
-            raise PostprocessConfigError(f"codex_binary is not executable: {settings.codex_binary}")
+    if settings.backend != GENERATOR_BACKEND_FAKE:
+        field = "claude_binary" if settings.backend == GENERATOR_BACKEND_CLAUDE else "codex_binary"
+        binary = settings.program
+        if binary is None:
+            raise PostprocessConfigError(f"{settings.backend} generator requires {field}")
+        if not binary.is_file():
+            raise PostprocessConfigError(f"{field} does not exist: {binary}")
+        if not os.access(binary, os.X_OK):
+            raise PostprocessConfigError(f"{field} is not executable: {binary}")
     return settings
 
 
@@ -110,9 +122,9 @@ def _sanitize_text(value: Any) -> str:
     return str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
-def _codex_env() -> dict[str, str]:
+def _codex_env(extra_keys: Sequence[str] = ("CODEX_HOME",)) -> dict[str, str]:
     env: dict[str, str] = {}
-    for key in ("HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "CODEX_HOME"):
+    for key in ("HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", *extra_keys):
         value = os.environ.get(key)
         if value:
             env[key] = value
@@ -241,6 +253,84 @@ def _run_codex_json(
         ) from exc
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def _run_claude_json(
+    settings: GeneratorSettings,
+    *,
+    schema: Mapping[str, Any],
+    prompt: str,
+) -> dict[str, Any]:
+    settings.temp_root.mkdir(parents=True, exist_ok=True)
+    temp_dir = Path(
+        tempfile.mkdtemp(prefix="claude-postprocess-", dir=str(settings.temp_root))
+    )
+    # No tools, MCP, settings, skills or saved session: the model only returns schema JSON.
+    command = [
+        str(settings.claude_binary),
+        "-p",
+        "--output-format",
+        "json",
+        "--json-schema",
+        json.dumps(schema, ensure_ascii=False),
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--permission-mode",
+        "dontAsk",
+        "--model",
+        settings.model,
+        "--effort",
+        settings.reasoning_effort,
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            input=prompt.encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=temp_dir,
+            # USER/LOGNAME let the CLI read its saved login from the keychain;
+            # ANTHROPIC_API_KEY is deliberately not forwarded.
+            env=_codex_env(("USER", "LOGNAME", "CLAUDE_CONFIG_DIR")),
+            timeout=settings.timeout_sec,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise PostprocessExecutionError(
+                f"claude -p failed with exit status {completed.returncode}"
+            )
+        try:
+            envelope = json.loads(completed.stdout.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise PostprocessExecutionError("claude -p returned non-JSON output") from exc
+        if not isinstance(envelope, dict) or envelope.get("is_error") is not False:
+            raise PostprocessExecutionError("claude -p reported an error result")
+        payload = envelope.get("structured_output")
+        if not isinstance(payload, dict):
+            raise PostprocessExecutionError("claude -p returned no structured output object")
+        return payload
+    except subprocess.TimeoutExpired as exc:
+        raise PostprocessExecutionError(
+            f"claude -p timed out after {settings.timeout_sec} seconds"
+        ) from exc
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def _run_generator_json(
+    settings: GeneratorSettings,
+    *,
+    schema: Mapping[str, Any],
+    prompt: str,
+) -> dict[str, Any]:
+    if settings.backend == GENERATOR_BACKEND_CLAUDE:
+        return _run_claude_json(settings, schema=schema, prompt=prompt)
+    return _run_codex_json(settings, schema=schema, prompt=prompt)
 
 
 def _render_summary_markdown(logical_stem: str, payload: Mapping[str, Any]) -> str:
@@ -488,7 +578,7 @@ def generate_correction(
             "Normalize obvious ASR noise, spacing, punctuation, and typos only when supported by context.\n\n"
             f"{json.dumps(prompt_payload, ensure_ascii=False)}"
         )
-        result = _run_codex_json(settings, schema=_schema_for_correction(), prompt=prompt)
+        result = _run_generator_json(settings, schema=_schema_for_correction(), prompt=prompt)
         corrected_segment_texts = _validate_segment_contract(
             result.get("segments", []),
             prompt_segments,
@@ -552,7 +642,7 @@ def generate_summary(
             "Prefer concise bullet-ready phrases in Korean.\n\n"
             f"{json.dumps(prompt_payload, ensure_ascii=False)}"
         )
-        payload = _run_codex_json(settings, schema=_schema_for_summary(), prompt=prompt)
+        payload = _run_generator_json(settings, schema=_schema_for_summary(), prompt=prompt)
     validated_payload = _validate_summary_payload(payload)
     markdown = _render_summary_markdown(logical_stem, validated_payload)
     return SummaryArtifacts(markdown=markdown, markdown_bytes=markdown.encode("utf-8"))
