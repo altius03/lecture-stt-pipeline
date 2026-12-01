@@ -19,10 +19,10 @@ CI: `.github/workflows/ci.yml`에서 Python unittest/compileall, Go 컨트롤러
 3. 과목이 확정된 raw transcript를 `02_transcripts/<학기>/<과목폴더>/{stem}.txt`와 `{stem}.json`으로 저장합니다.
 4. 품질 metadata가 있으면 같은 과목 폴더에 `{stem}.quality.json` sidecar를 저장합니다. 이 sidecar는 transcript 본문과 segment 배열을 포함하지 않습니다.
 5. 품질 상태가 `DONE`인 전사만 활성 학기 manifest의 과목 route와 활성화 cutoff를 고정해 후처리 큐에 넣습니다. `NEEDS_REVIEW`는 자동 처리하지 않습니다.
-6. downstream worker가 저장된 ChatGPT 로그인으로 `codex exec`를 호출해 교정 TXT/JSON과 요약 Markdown을 생성합니다.
+6. downstream worker가 설정한 채널(기본 `claude -p`, 선택 시 `codex exec`)을 저장된 로그인으로 호출해 교정 TXT/JSON과 요약 Markdown을 생성합니다.
 7. 교정본은 과목의 `06_lecture_notes/02_origin`, 요약본은 `06_lecture_notes/01_summarize`로 무덮어쓰기 전달합니다.
 
-현재 후처리는 별도 LLM API 키나 직접 API 호출 없이 Codex CLI를 사용하지만, 교정·요약을 위해 전사 내용은 Codex 서비스로 전송됩니다. STT 원본은 정본으로 보존하며, 후처리 실패가 전사 완료 상태를 되돌리지 않도록 별도 SQLite 큐와 launchd worker를 사용합니다.
+현재 후처리는 별도 LLM API 키나 직접 API 호출 없이 Claude Code CLI(기본) 또는 Codex CLI를 사용하지만, 교정·요약을 위해 전사 내용은 선택한 채널의 서비스로 전송됩니다. STT 원본은 정본으로 보존하며, 후처리 실패가 전사 완료 상태를 되돌리지 않도록 별도 SQLite 큐와 launchd worker를 사용합니다.
 
 ## 2. 저장소 구조
 
@@ -264,11 +264,11 @@ activation은 Obsidian vault marker, root containment, symlink 부재, 7개 과�
 학기마다 manifest를 새 시간표와 과목 폴더에 맞게 갱신하고 plan/apply하면 됩니다.
 별도 cutoff 설정은 없으며 새 snapshot의 `activated_at`이 과거 `DONE` backlog를
 차단하는 단일 기준입니다. 새 raw/교정/요약 artifact의 iCloud 하위 경로도 같은
-snapshot의 `<학기>/<과목폴더>`에서 파생됩니다. Codex 로그인과 dry-run을
+snapshot의 `<학기>/<과목폴더>`에서 파생됩니다. 선택한 채널의 로그인과 dry-run을
 확인하면 실행 중인 워커는 다음 scan부터 새 snapshot을 사용합니다.
 
 ```bash
-/Users/geonha/.local/bin/codex login status
+/Users/geonha/.local/bin/claude auth status   # codex_cli 채널이면 codex login status
 bash scripts/distribute_status.sh
 bash scripts/distribute_once.sh --dry-run
 ```

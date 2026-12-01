@@ -3,6 +3,10 @@
 이 파일은 저장소에 반영된 변경을 날짜순으로 누적 기록한다.
 최신 항목을 위에 추가한다.
 
+## 2026-12-01
+
+- [이슈 #26](https://github.com/altius03/lecture-stt-pipeline/issues/26) · [전사 후처리 Claude CLI 채널](work-log/026-claude-postprocess-generator.md) · [PR #27](https://github.com/altius03/lecture-stt-pipeline/pull/27)
+
 ## 2026-11-28
 
 - [이슈 #24](https://github.com/altius03/lecture-stt-pipeline/issues/24) · [콘솔 컨트롤러 자동 복원](work-log/024-console-supervision.md) · [PR #25](https://github.com/altius03/lecture-stt-pipeline/pull/25)

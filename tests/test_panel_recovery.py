@@ -27,7 +27,7 @@ class PanelRecoveryTests(unittest.TestCase):
                 "enabled": True, "active_semester_manifest": str(self.fixture.active_path),
                 "correction_staging_dir": str(self.fixture.correction_dir),
                 "summary_staging_dir": str(self.fixture.summary_staging_dir),
-                "generator": {"codex_binary": sys.executable, "temp_root": str(self.fixture.root / "tmp")},
+                "generator": {"backend": "codex_cli", "codex_binary": sys.executable, "temp_root": str(self.fixture.root / "tmp")},
             },
         }
         self.write_config()

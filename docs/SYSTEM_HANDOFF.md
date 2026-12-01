@@ -22,7 +22,7 @@
 | 1. 접수 | iCloud Drive의 `lecture_recordings/00_inbox`에 음성 파일이 도착한다. 감시기가 파일의 안정화를 확인한 뒤 작업을 등록하고 오디오를 `01_audio`에 보관한다. | 녹음의 내용 해시(SHA-256), SQLite의 작업 ID, 보관된 오디오 경로 |
 | 2. 전사 | Python 워커가 faster-whisper로 음성을 텍스트로 바꾼다. 운영 설정 예시는 한국어 `large-v3`이며 실제 사용 모델과 설정은 해당 작업의 메타데이터를 확인한다. | `02_transcripts`의 읽기용 TXT, 각 구간의 ID·시작·끝·본문을 담은 JSON, 품질 기록 `.quality.json` |
 | 3. 품질 판정 | 생성한 파일과 전사량·반복·인식 시간 지표를 검사한다. 낮은 품질로 판정된 전사에도 검토 가능한 파일이 남을 수 있다. | 전사 상태 `DONE`, `NEEDS_REVIEW`, `ERROR`와 품질 지표를 함께 읽는다. |
-| 4. 교정·요약 | 전사 완료, 학기 활성화 시점, 과목 연결 조건을 충족하면 별도 후처리 작업을 등록한다. Codex CLI로 전사 텍스트를 보내 교정 TXT·JSON과 요약 Markdown을 생성한다. 이 단계에서 전사 내용이 Codex 서비스로 전달된다. | `transcript_postprocess_jobs.source_job_id`가 전사 작업 ID를 가리킨다. 교정·요약·전달 상태와 산출물 경로가 각각 기록된다. |
+| 4. 교정·요약 | 전사 완료, 학기 활성화 시점, 과목 연결 조건을 충족하면 별도 후처리 작업을 등록한다. 설정한 Claude Code CLI(기본) 또는 Codex CLI로 전사 텍스트를 보내 교정 TXT·JSON과 요약 Markdown을 생성한다. 이 단계에서 전사 내용이 선택한 채널의 서비스로 전달된다. | `transcript_postprocess_jobs.source_job_id`가 전사 작업 ID를 가리킨다. 교정·요약·전달 상태와 산출물 경로가 각각 기록된다. |
 | 5. 전달 | 학기 설정에 지정된 과목 폴더로 결과를 전달한다. 기존 파일과 내용이 다르면 충돌로 남겨 확인할 수 있게 한다. | 교정본은 `06_lecture_notes/02_origin`, 요약은 `06_lecture_notes/01_summarize`에서 실제 파일과 해시를 확인한다. |
 
 과목이 정해진 새 전사 파일은 `02_transcripts/<학기>/<과목>/` 아래에 생긴다. 과목 미확정 녹음이나 이전 버전의 파일은 `02_transcripts` 바로 아래에도 있다. 파일명이 같을 수 있으므로 DB가 기록한 경로와 오디오 해시로 찾는다.

@@ -702,7 +702,7 @@ class TranscriptPostprocessTests(unittest.TestCase):
             ],
         )
         self.assertEqual(current["correction_attempt_count"], 3)
-        self.assertEqual(current["last_error_code"], "CODEX_EXEC_FAILED")
+        self.assertEqual(current["last_error_code"], "GENERATOR_EXEC_FAILED")
 
     def test_invalid_generated_content_requires_review_without_delivery(self) -> None:
         source_job_id, _ = self._queue_job(source_suffix="needs-review")
@@ -952,6 +952,29 @@ class TranscriptPostprocessTests(unittest.TestCase):
                 env={},
                 default_tmp_root=self.root / "tmp",
             )
+
+    def test_claude_backend_is_default_and_needs_no_codex_binary(self) -> None:
+        config = {
+            "active_semester_manifest": str(self.active_path),
+            "correction_staging_dir": str(self.correction_dir),
+            "summary_staging_dir": str(self.summary_staging_dir),
+            "generator": {
+                "claude_binary": "/usr/bin/true",
+                "codex_binary": str(self.root / "missing-codex"),
+            },
+        }
+
+        settings = td.load_postprocess_settings(
+            config,
+            base_dir=self.root,
+            env={},
+            default_tmp_root=self.root / "tmp",
+        )
+
+        self.assertEqual(settings.generator.backend, "claude_cli")
+        self.assertIsNone(settings.generator.codex_binary)
+        self.assertEqual(settings.generator.program, Path("/usr/bin/true"))
+        self.assertEqual(settings.generator.model, "sonnet")
 
     def test_readonly_open_refuses_missing_database(self) -> None:
         missing = self.root / "missing.sqlite3"

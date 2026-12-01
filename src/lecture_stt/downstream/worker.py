@@ -127,9 +127,8 @@ def _default_config() -> dict[str, Any]:
             "correction_staging_dir": "${LECTURE_RECORDINGS_ROOT}/03_correction",
             "summary_staging_dir": "${LECTURE_RECORDINGS_ROOT}/04_summarize",
             "generator": {
-                "backend": "codex_cli",
-                "codex_binary": "codex",
-                "model": "gpt-5.6-terra",
+                "backend": "claude_cli",
+                "claude_binary": "claude",
                 "reasoning_effort": "low",
                 "timeout_sec": 1200,
                 "max_attempts": 3,

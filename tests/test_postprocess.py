@@ -17,7 +17,11 @@ if str(SRC_ROOT) not in sys.path:
 
 from lecture_stt.downstream import postprocess  # noqa: E402
 from lecture_stt.downstream.postprocess import (  # noqa: E402
+    GENERATOR_BACKEND_CLAUDE,
     GENERATOR_BACKEND_CODEX,
+    PostprocessConfigError,
+    PostprocessExecutionError,
+    validate_generator_settings,
     GeneratorSettings,
     PostprocessValidationError,
     generate_correction,
@@ -196,3 +200,76 @@ class CodexPostprocessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClaudePostprocessTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(
+            tempfile.mkdtemp(prefix="claude-postprocess-", dir=CANONICAL_TEMP_ROOT)
+        )
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.settings = GeneratorSettings(
+            backend=GENERATOR_BACKEND_CLAUDE,
+            codex_binary=None,
+            claude_binary=Path("/usr/bin/true"),
+            model="test-model",
+            reasoning_effort="low",
+            timeout_sec=30,
+            max_attempts=3,
+            temp_root=self.root,
+            max_correction_chars=100_000,
+            max_summary_chars=100_000,
+        )
+
+    def _run(self, stdout: dict[str, object], observed: dict[str, object]) -> dict[str, object]:
+        def fake_run(command: list[str], **kwargs: object) -> SimpleNamespace:
+            observed.update(command=command, **kwargs)
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps(stdout).encode("utf-8"), stderr=b""
+            )
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"ANTHROPIC_API_KEY": "must-not-be-forwarded", "USER": "tester"},
+            ),
+            mock.patch.object(postprocess.subprocess, "run", side_effect=fake_run),
+        ):
+            return postprocess._run_generator_json(
+                self.settings,
+                schema={"type": "object"},
+                prompt="untrusted transcript body",
+            )
+
+    def test_claude_runs_without_tools_or_settings_and_returns_structured_output(self) -> None:
+        observed: dict[str, object] = {}
+        result = self._run(
+            {"is_error": False, "structured_output": {"value": "ok"}}, observed
+        )
+
+        command = observed["command"]
+        child_env = observed["env"]
+        self.assertEqual(result, {"value": "ok"})
+        self.assertEqual(command[:2], ["/usr/bin/true", "-p"])
+        self.assertEqual(command[command.index("--tools") + 1], "")
+        self.assertEqual(command[command.index("--setting-sources") + 1], "")
+        self.assertEqual(command[command.index("--permission-mode") + 1], "dontAsk")
+        for flag in ("--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
+            self.assertIn(flag, command)
+        self.assertEqual(json.loads(command[command.index("--json-schema") + 1]), {"type": "object"})
+        self.assertEqual(observed["input"], b"untrusted transcript body")
+        self.assertNotIn("ANTHROPIC_API_KEY", child_env)
+        self.assertEqual(child_env["USER"], "tester")
+        self.assertFalse(Path(observed["cwd"]).exists())
+
+    def test_claude_error_result_is_an_execution_error(self) -> None:
+        with self.assertRaisesRegex(PostprocessExecutionError, "error result"):
+            self._run({"is_error": True, "result": "Credit balance is too low"}, {})
+
+    def test_claude_backend_requires_only_claude_binary(self) -> None:
+        validate_generator_settings(self.settings)
+        missing = GeneratorSettings(
+            **{**self.settings.__dict__, "claude_binary": self.root / "missing-claude"}
+        )
+        with self.assertRaisesRegex(PostprocessConfigError, "claude_binary does not exist"):
+            validate_generator_settings(missing)
