@@ -5,7 +5,7 @@
 
 ## 2026-12-01
 
-- [이슈 #26](https://github.com/altius03/lecture-stt-pipeline/issues/26) · [전사 후처리 Claude CLI 채널](work-log/026-claude-postprocess-generator.md)
+- [이슈 #26](https://github.com/altius03/lecture-stt-pipeline/issues/26) · [전사 후처리 Claude CLI 채널](work-log/026-claude-postprocess-generator.md) · [PR #27](https://github.com/altius03/lecture-stt-pipeline/pull/27)
 
 ## 2026-11-28
 
